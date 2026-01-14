@@ -1,0 +1,387 @@
+<!DOCTYPE html>
+<html lang="id">
+
+<head>
+    <meta charset="UTF-8">
+    <title>Food Order Parser</title>
+
+    <style>
+        body {
+            font-family: Inter, system-ui, sans-serif;
+            background: #0f172a;
+            color: #e5e7eb;
+            padding: 24px;
+        }
+
+        .top {
+            display: flex;
+            gap: 20px;
+        }
+
+        textarea {
+            flex: 1;
+            min-height: 260px;
+            background: #020617;
+            color: #e5e7eb;
+            border: 1px solid #334155;
+            border-radius: 12px;
+            padding: 14px;
+        }
+
+        button {
+            padding: 8px 14px;
+            background: #22c55e;
+            border: none;
+            border-radius: 8px;
+            font-weight: 600;
+            cursor: pointer;
+        }
+
+        .card {
+            background: #020617;
+            border: 1px solid #334155;
+            border-radius: 14px;
+            padding: 16px;
+        }
+
+        .price-card {
+            width: 340px;
+        }
+
+        .price-row {
+            display: flex;
+            justify-content: space-between;
+            gap: 10px;
+            margin-bottom: 8px;
+        }
+
+        .price-row input {
+            width: 120px;
+            padding: 6px;
+            border-radius: 6px;
+            border: none;
+        }
+
+        .orders {
+            margin-top: 28px;
+            display: grid;
+            grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+            gap: 16px;
+        }
+
+        .order-header {
+            display: flex;
+            justify-content: space-between;
+            font-weight: 700;
+            margin-bottom: 8px;
+        }
+
+        .item {
+            font-size: 14px;
+            margin-left: 6px;
+            margin-bottom: 4px;
+        }
+
+        .total {
+            color: #22c55e;
+        }
+
+        /* Alias editor */
+        .overlay {
+            position: fixed;
+            inset: 0;
+            background: rgba(0, 0, 0, .5);
+            z-index: 999;
+        }
+
+        #aliasEditor {
+            position: fixed;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            width: 420px;
+            z-index: 1000;
+        }
+
+        .alias-row {
+            display: flex;
+            gap: 6px;
+            margin-bottom: 6px;
+        }
+
+        .alias-row input {
+            flex: 1;
+            padding: 4px;
+        }
+    </style>
+</head>
+
+<body>
+
+    <!-- Edit Alias Button -->
+    <button onclick="openAliasEditor()" style="position:fixed;top:16px;right:16px;z-index:100">
+        ✏️ Edit Alias
+    </button>
+
+    <div class="top">
+        <div style="flex:1">
+            <h3>Paste Pesanan</h3>
+            <textarea id="input" oninput="saveDraft()"></textarea>
+            <br><br>
+            <button onclick="parse()">Parse</button>
+        </div>
+
+        <div id="priceCard" class="card price-card" style="display:none">
+            <h3>Harga Item</h3>
+            <div id="priceList"></div>
+        </div>
+    </div>
+
+    <div id="orders" class="orders"></div>
+
+    <!-- Alias Editor -->
+    <div id="overlay" class="overlay" style="display:none" onclick="closeAliasEditor()"></div>
+
+    <div id="aliasEditor" class="card" style="display:none">
+        <h3>Edit Alias</h3>
+        <div id="aliasList"></div>
+        <br>
+        <button onclick="addAlias()">+ Tambah</button>
+        <button onclick="saveAlias()">Simpan</button>
+    </div>
+
+    <script>
+        /* ================= CONFIG ================= */
+
+        const CACHE_KEY = "food_parser_draft";
+        const NOISE_WORDS = ["aja", "doang", "lah", "sih"];
+
+
+        /* ================= ALIAS ================= */
+
+        let ITEM_ALIAS = JSON.parse(localStorage.getItem("item_alias")) || [
+            { from: "dadar", to: "telur dadar" },
+            { from: "telur", to: "telur dadar" },
+            { from: "telor dadar", to: "telur dadar" },
+            { from: "nasi", to: "nasi" },
+            { from: "dendeng", to: "dendeng" },
+            { from: "gajebo", to: "gajebo" }
+        ];
+
+        /* ================= STATE ================= */
+
+        let orders = [];
+        let prices = {};
+
+        /* ================= UTIL ================= */
+
+        function normalize(text) {
+            return text
+                .toLowerCase()
+                .replace(/\s+/g, ' ')
+                .replace(/[^\w\s+]/g, '')
+                .trim();
+        }
+
+        function resolveAlias(name) {
+            const found = ITEM_ALIAS.find(a => a.from === name);
+            return found ? found.to : name;
+        }
+
+        /* ================= PARSE ================= */
+
+        function parseItem(raw) {
+            raw = normalize(raw);
+
+            const qtyMatch = raw.match(/\b(\d+)\b/);
+            const qty = qtyMatch ? parseInt(qtyMatch[1]) : 1;
+
+            let name = raw
+                .replace(/\b\d+\b/g, '')
+                .replace(/\b(bungkus|aja)\b/g, '')
+                .trim();
+
+            name = resolveAlias(name);
+
+            return { name, qty };
+        }
+
+        function parse() {
+            orders = [];
+            const lines = document.getElementById("input").value.split("\n");
+
+            lines.forEach(line => {
+                line = line.trim();
+                if (!line) return;
+                if (line.toLowerCase().includes("resign")) return;
+
+                line = line.replace(/^\d+\.\s*/, "");
+
+                let name = "";
+                let itemsRaw = "";
+
+                if (line.includes(":")) {
+                    [name, itemsRaw] = line.split(":");
+                } else {
+                    const parts = line.split(" ");
+                    name = parts.shift();
+                    itemsRaw = parts.join(" ");
+                }
+
+                if (!itemsRaw) return;
+
+                const temp = {};
+
+                // bersihkan noise words
+                NOISE_WORDS.forEach(w => {
+                    itemsRaw = itemsRaw.replace(new RegExp(`\\b${w}\\b`, "gi"), "");
+                });
+
+                let rawItems = [];
+
+                if (itemsRaw.includes("+")) {
+                    rawItems = itemsRaw.split("+");
+                } else {
+                    // fallback: split by space
+                    rawItems = itemsRaw.split(" ").filter(w => w.length > 0);
+                }
+
+                rawItems.forEach(raw => {
+                    const item = parseItem(raw);
+                    if (!item.name) return;
+
+                    if (!temp[item.name]) temp[item.name] = item;
+                    else temp[item.name].qty += item.qty;
+                });
+
+                orders.push({
+                    name: name.trim(),
+                    items: Object.values(temp)
+                });
+            });
+
+            renderPriceCard();
+            renderOrders();
+            saveDraft();
+        }
+
+        /* ================= RENDER ================= */
+
+        function renderPriceCard() {
+            const set = new Set();
+            orders.forEach(o => o.items.forEach(i => set.add(i.name)));
+
+            const container = document.getElementById("priceList");
+            container.innerHTML = "";
+
+            set.forEach(item => {
+                prices[item] = prices[item] || 0;
+
+                container.innerHTML += `
+      <div class="price-row">
+        <span>${item}</span>
+        <input type="number" value="${prices[item]}"
+          oninput="prices['${item}']=+this.value; renderOrders(); saveDraft()">
+      </div>`;
+            });
+
+            document.getElementById("priceCard").style.display = "block";
+        }
+
+        function renderOrders() {
+            const container = document.getElementById("orders");
+            container.innerHTML = "";
+
+            orders.forEach(o => {
+                let total = 0;
+
+                const itemsHTML = o.items.map(i => {
+                    const price = prices[i.name] || 0;
+                    const subtotal = i.qty * price;
+                    total += subtotal;
+
+                    return `
+        <div class="item">
+          - ${i.name} x ${i.qty} x ${price.toLocaleString()} = ${subtotal.toLocaleString()}
+        </div>`;
+                }).join("");
+
+                container.innerHTML += `
+      <div class="card">
+        <div class="order-header">
+          <span>${o.name}</span>
+          <span class="total">Rp ${total.toLocaleString()}</span>
+        </div>
+        ${itemsHTML}
+      </div>`;
+            });
+        }
+
+        /* ================= ALIAS EDITOR ================= */
+
+        function openAliasEditor() {
+            renderAliasEditor();
+            document.getElementById("overlay").style.display = "block";
+            document.getElementById("aliasEditor").style.display = "block";
+        }
+
+        function closeAliasEditor() {
+            document.getElementById("overlay").style.display = "none";
+            document.getElementById("aliasEditor").style.display = "none";
+        }
+
+        function renderAliasEditor() {
+            const list = document.getElementById("aliasList");
+            list.innerHTML = "";
+
+            ITEM_ALIAS.forEach((a, i) => {
+                list.innerHTML += `
+      <div class="alias-row">
+        <input value="${a.from}"
+          oninput="ITEM_ALIAS[${i}].from=this.value">
+        →
+        <input value="${a.to}"
+          oninput="ITEM_ALIAS[${i}].to=this.value">
+        <button onclick="ITEM_ALIAS.splice(${i},1);renderAliasEditor()">🗑</button>
+      </div>`;
+            });
+        }
+
+        function addAlias() {
+            ITEM_ALIAS.push({ from: "", to: "" });
+            renderAliasEditor();
+        }
+
+        function saveAlias() {
+            localStorage.setItem("item_alias", JSON.stringify(ITEM_ALIAS));
+            closeAliasEditor();
+
+            // 🔥 FIX UTAMA: langsung re-parse & re-render
+            parse();
+        }
+
+        /* ================= DRAFT CACHE ================= */
+
+        function saveDraft() {
+            localStorage.setItem(CACHE_KEY, JSON.stringify({
+                rawText: document.getElementById("input").value,
+                prices: prices
+            }));
+        }
+
+        (function loadDraft() {
+            const draft = localStorage.getItem(CACHE_KEY);
+            if (!draft) return;
+
+            try {
+                const data = JSON.parse(draft);
+                document.getElementById("input").value = data.rawText || "";
+                prices = data.prices || {};
+                if (data.rawText) parse();
+            } catch { }
+        })();
+    </script>
+
+</body>
+
+</html>
