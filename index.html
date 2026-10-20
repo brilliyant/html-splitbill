@@ -170,6 +170,71 @@
         .item {
             color: var(--cashier-muted);
         }
+
+        .summary-checkbox {
+            width: 18px;
+            height: 18px;
+            margin: 0 8px 0 0;
+            vertical-align: middle;
+            accent-color: #16a34a;
+            cursor: pointer;
+        }
+
+        .order-card-included {
+            background: linear-gradient(180deg, #dcfce7, #ffffff 145%);
+            border-left-color: #16a34a;
+        }
+
+        .order-card-excluded {
+            background: linear-gradient(180deg, #fee2e2, #ffffff 145%);
+            border-left-color: #dc2626;
+        }
+
+        .order-card-included,
+        .order-card-excluded {
+            cursor: pointer;
+        }
+
+        :root[data-theme="dark"] {
+            --cashier-bg: #111827;
+            --cashier-surface: #1f2937;
+            --cashier-surface-strong: #273449;
+            --cashier-text: #f3f4f6;
+            --cashier-muted: #cbd5e1;
+            --cashier-border: #475569;
+            --cashier-primary: #22c55e;
+            --cashier-primary-dark: #4ade80;
+            --cashier-accent: #fb923c;
+            --cashier-shadow: rgba(0, 0, 0, .35);
+        }
+
+        :root[data-theme="dark"] body {
+            background:
+                radial-gradient(circle at top left, rgba(34, 197, 94, .12), transparent 34%),
+                linear-gradient(135deg, var(--cashier-bg), #0b1120 100%);
+        }
+
+        :root[data-theme="dark"] .card {
+            background: linear-gradient(180deg, var(--cashier-surface), #111827 145%);
+        }
+
+        :root[data-theme="dark"] .price-card {
+            background: linear-gradient(180deg, var(--cashier-surface-strong), var(--cashier-surface));
+        }
+
+        :root[data-theme="dark"] textarea,
+        :root[data-theme="dark"] input {
+            background-color: #111827;
+            color: var(--cashier-text);
+        }
+
+        :root[data-theme="dark"] .order-card-included {
+            background: linear-gradient(180deg, #143525, #111827 145%);
+        }
+
+        :root[data-theme="dark"] .order-card-excluded {
+            background: linear-gradient(180deg, #3b2027, #111827 145%);
+        }
     </style>
 </head>
 
@@ -178,6 +243,12 @@
     <!-- Edit Alias Button -->
     <button onclick="openAliasEditor()" style="position:fixed;top:16px;right:16px;z-index:100">
         ✏️ Edit Alias
+    </button>
+    <button onclick="openSettings()" style="position:fixed;top:16px;right:140px;z-index:100">
+        Settings
+    </button>
+    <button id="themeButton" onclick="toggleTheme()" style="position:fixed;top:16px;right:250px;z-index:100">
+        Dark Mode
     </button>
 
     <div class="top">
@@ -196,6 +267,28 @@
 
     <div id="orders" class="orders"></div>
 
+    <div id="summaryCard" class="card" style="display:none;margin-top:24px">
+        <h3>Ringkasan Pesanan</h3>
+        <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:16px">
+            <section>
+                <h4>Untuk Buyer</h4>
+                <textarea id="buyerSummaryText" readonly style="width:100%;min-height:180px;flex:none"></textarea>
+                <br><br>
+                <button onclick="copySummary('buyer')">Salin</button>
+                <button onclick="sendSummaryToWhatsApp('buyer')">Kirim ke WhatsApp</button>
+                <span id="buyerSummaryStatus" role="status" aria-live="polite"></span>
+            </section>
+            <section>
+                <h4>Untuk Seller</h4>
+                <textarea id="sellerSummaryText" readonly style="width:100%;min-height:180px;flex:none"></textarea>
+                <br><br>
+                <button onclick="copySummary('seller')">Salin</button>
+                <button onclick="sendSummaryToWhatsApp('seller')">Kirim ke WhatsApp</button>
+                <span id="sellerSummaryStatus" role="status" aria-live="polite"></span>
+            </section>
+        </div>
+    </div>
+
     <!-- Alias Editor -->
     <div id="overlay" class="overlay" style="display:none" onclick="closeAliasEditor()"></div>
 
@@ -207,11 +300,37 @@
         <button onclick="saveAlias()">Simpan</button>
     </div>
 
+    <div id="settingsOverlay" class="overlay" style="display:none" onclick="closeSettings()"></div>
+
+    <div id="settingsEditor" class="card" style="display:none;position:fixed;top:50%;left:50%;transform:translate(-50%,-50%);width:460px;z-index:1000">
+        <h3>Settings</h3>
+        <label for="itemSeparators">Pemisah item (karakter, contoh: +,)</label>
+        <input id="itemSeparators" type="text" style="width:100%;margin:8px 0 14px;padding:8px">
+        <label for="itemFormat">Format rincian item</label>
+        <textarea id="itemFormat" style="width:100%;min-height:90px;margin:8px 0;padding:8px"></textarea>
+        <small>Token yang tersedia: {name}, {qty}, {price}, {subtotal}</small>
+        <br><br>
+        <button onclick="saveSettings()">Simpan</button>
+        <button onclick="closeSettings()">Batal</button>
+    </div>
+
     <script>
         /* ================= CONFIG ================= */
 
         const CACHE_KEY = "food_parser_draft";
+        const SETTINGS_KEY = "food_parser_settings";
+        const THEME_KEY = "food_parser_theme";
+        const SUMMARY_SELECTION_KEY = "food_parser_summary_selection";
         const NOISE_WORDS = ["aja", "doang", "lah", "sih"];
+        const DEFAULT_SETTINGS = {
+            itemSeparators: "+",
+            itemFormat: "- {name} x {qty} x {price} = {subtotal}"
+        };
+        let parserSettings = { ...DEFAULT_SETTINGS };
+
+        try {
+            parserSettings = { ...DEFAULT_SETTINGS, ...JSON.parse(localStorage.getItem(SETTINGS_KEY) || "{}") };
+        } catch { }
 
 
         /* ================= ALIAS ================= */
@@ -229,6 +348,15 @@
 
         let orders = [];
         let prices = {};
+        let summarySelection = {};
+        let currentTheme = localStorage.getItem(THEME_KEY) === "dark" ? "dark" : "light";
+        document.documentElement.dataset.theme = currentTheme;
+        updateThemeButton();
+
+        try {
+            const savedSelection = JSON.parse(localStorage.getItem(SUMMARY_SELECTION_KEY) || "{}");
+            summarySelection = savedSelection && typeof savedSelection === "object" ? savedSelection : {};
+        } catch { }
 
         /* ================= UTIL ================= */
 
@@ -241,24 +369,39 @@
         }
 
         function resolveAlias(name) {
-            const found = ITEM_ALIAS.find(a => a.from === name);
+            const found = ITEM_ALIAS.find(a => normalize(a.from) === name);
             return found ? found.to : name;
         }
 
         /* ================= PARSE ================= */
 
         function parseItem(raw) {
-            raw = normalize(raw);
+            let qty = 1;
+            let name = String(raw).trim();
+            const parenthesizedQty = name.match(/\s*\((\d+)\)\s*$/);
 
-            const qtyMatch = raw.match(/\b(\d+)\b/);
-            const qty = qtyMatch ? parseInt(qtyMatch[1]) : 1;
+            if (parenthesizedQty) {
+                qty = parseInt(parenthesizedQty[1], 10);
+                name = name.slice(0, parenthesizedQty.index);
+            }
 
-            let name = raw
-                .replace(/\b\d+\b/g, '')
-                .replace(/\b(bungkus|aja)\b/g, '')
-                .trim();
+            name = normalize(name);
+            const prefixQty = name.match(/^(\d+)\s+(.+)$/);
+            const suffixQty = name.match(/\s+x\s*(\d+)$/);
 
-            name = resolveAlias(name);
+            if (prefixQty) {
+                qty = parseInt(prefixQty[1], 10);
+                name = prefixQty[2];
+            } else if (suffixQty) {
+                qty = parseInt(suffixQty[1], 10);
+                name = name.slice(0, suffixQty.index);
+            }
+
+            name = name
+                .replace(/\b(bungkus|aja)\b/g, ' ')
+                .replace(new RegExp(`\\b(${NOISE_WORDS.join("|")})\\b`, "gi"), ' ');
+            name = normalize(name);
+            name = normalize(resolveAlias(name));
 
             return { name, qty };
         }
@@ -272,20 +415,13 @@
                 if (!line) return;
                 if (line.toLowerCase().includes("resign")) return;
 
-                line = line.replace(/^\d+\.\s*/, "");
+                line = line.replace(/^\s*(?:\d+[.)]\s*)?/, "");
+                const orderMatch = line.match(/^(.+?)\s*[=:]\s*(.+)$/);
+                if (!orderMatch) return;
 
-                let name = "";
-                let itemsRaw = "";
-
-                if (line.includes(":")) {
-                    [name, itemsRaw] = line.split(":");
-                } else {
-                    const parts = line.split(" ");
-                    name = parts.shift();
-                    itemsRaw = parts.join(" ");
-                }
-
-                if (!itemsRaw) return;
+                const name = orderMatch[1].trim();
+                let itemsRaw = orderMatch[2].trim();
+                if (!name || !itemsRaw) return;
 
                 const temp = {};
 
@@ -294,14 +430,10 @@
                     itemsRaw = itemsRaw.replace(new RegExp(`\\b${w}\\b`, "gi"), "");
                 });
 
-                let rawItems = [];
-
-                if (itemsRaw.includes("+")) {
-                    rawItems = itemsRaw.split("+");
-                } else {
-                    // fallback: split by space
-                    rawItems = itemsRaw.split(" ").filter(w => w.length > 0);
-                }
+                let rawItems = [itemsRaw];
+                [...(parserSettings.itemSeparators || "+")].forEach(separator => {
+                    rawItems = rawItems.flatMap(item => item.split(separator));
+                });
 
                 rawItems.forEach(raw => {
                     const item = parseItem(raw);
@@ -311,9 +443,18 @@
                     else temp[item.name].qty += item.qty;
                 });
 
+                const orderName = name.trim();
+                const occurrence = orders.filter(order => normalize(order.name) === normalize(orderName)).length;
+                const selectionKey = `${normalize(orderName)}::${occurrence}`;
+                const includeInSummary = Object.prototype.hasOwnProperty.call(summarySelection, selectionKey)
+                    ? summarySelection[selectionKey]
+                    : true;
+
                 orders.push({
-                    name: name.trim(),
-                    items: Object.values(temp)
+                    name: orderName,
+                    items: Object.values(temp),
+                    selectionKey,
+                    includeInSummary
                 });
             });
 
@@ -336,20 +477,42 @@
 
                 container.innerHTML += `
       <div class="price-row">
-        <span>${item}</span>
-        <input type="number" value="${prices[item]}"
-          oninput="prices['${item}']=+this.value; renderOrders(); saveDraft()">
+        <span>${escapeHTML(item)}</span>
+        <input type="text" inputmode="numeric" data-price-key="${escapeHTML(item)}"
+          value="${Number(prices[item]).toLocaleString("id-ID")}" oninput="updatePrice(this)">
       </div>`;
             });
 
             document.getElementById("priceCard").style.display = "block";
         }
 
+        function updatePrice(input) {
+            const previousValue = input.value;
+            const cursorPosition = input.selectionStart ?? previousValue.length;
+            const digitsBeforeCursor = previousValue.slice(0, cursorPosition).replace(/\D/g, "").length;
+            const digits = previousValue.replace(/\D/g, "");
+            const price = digits ? Number(digits) : 0;
+            const formattedValue = digits ? price.toLocaleString("id-ID") : "";
+
+            input.value = formattedValue;
+            let nextCursorPosition = 0;
+            let digitCount = 0;
+            while (nextCursorPosition < formattedValue.length && digitCount < digitsBeforeCursor) {
+                if (/\d/.test(formattedValue[nextCursorPosition])) digitCount++;
+                nextCursorPosition++;
+            }
+            input.setSelectionRange(nextCursorPosition, nextCursorPosition);
+
+            prices[input.dataset.priceKey] = price;
+            renderOrders();
+            saveDraft();
+        }
+
         function renderOrders() {
             const container = document.getElementById("orders");
             container.innerHTML = "";
 
-            orders.forEach(o => {
+            orders.forEach((o, index) => {
                 let total = 0;
 
                 const itemsHTML = o.items.map(i => {
@@ -357,21 +520,175 @@
                     const subtotal = i.qty * price;
                     total += subtotal;
 
-                    return `
-        <div class="item">
-          - ${i.name} x ${i.qty} x ${price.toLocaleString()} = ${subtotal.toLocaleString()}
-        </div>`;
+                    const format = escapeHTML(parserSettings.itemFormat || DEFAULT_SETTINGS.itemFormat);
+                    const detail = format
+                        .replaceAll("{name}", escapeHTML(i.name))
+                        .replaceAll("{qty}", escapeHTML(String(i.qty)))
+                        .replaceAll("{price}", escapeHTML(price.toLocaleString()))
+                        .replaceAll("{subtotal}", escapeHTML(subtotal.toLocaleString()));
+                    return `<div class="item">${detail}</div>`;
                 }).join("");
 
                 container.innerHTML += `
-      <div class="card">
+      <div id="order-card-${index}" class="card ${o.includeInSummary ? "order-card-included" : "order-card-excluded"}"
+        onclick="toggleSummaryCard(${index}, event)">
         <div class="order-header">
-          <span>${o.name}</span>
+          <span><input class="summary-checkbox" type="checkbox" aria-label="Sertakan ${escapeHTML(o.name)} di ringkasan"
+            ${o.includeInSummary ? "checked" : ""} onchange="setSummaryIncluded(${index}, this.checked)"> ${escapeHTML(o.name)}</span>
           <span class="total">Rp ${total.toLocaleString()}</span>
         </div>
         ${itemsHTML}
       </div>`;
             });
+
+            renderSummary();
+        }
+
+        function renderSummary() {
+            const card = document.getElementById("summaryCard");
+            if (!orders.length) {
+                card.style.display = "none";
+                return;
+            }
+
+            let grandTotal = 0;
+            let totalItemQty = 0;
+            const buyerLines = ["RINGKASAN PESANAN - BUYER", ""];
+            const sellerItems = {};
+            const includedOrders = orders.filter(order => order.includeInSummary);
+
+            includedOrders.forEach(order => {
+                let orderTotal = 0;
+                buyerLines.push(order.name);
+
+                order.items.forEach(item => {
+                    const subtotal = item.qty * (prices[item.name] || 0);
+                    orderTotal += subtotal;
+                    buyerLines.push(`- ${item.name} x${item.qty} = Rp ${subtotal.toLocaleString()}`);
+
+                    if (!sellerItems[item.name]) sellerItems[item.name] = { qty: 0, subtotal: 0 };
+                    sellerItems[item.name].qty += item.qty;
+                    sellerItems[item.name].subtotal += subtotal;
+                    totalItemQty += item.qty;
+                });
+
+                grandTotal += orderTotal;
+                buyerLines.push(`Subtotal: Rp ${orderTotal.toLocaleString()}`, "");
+            });
+
+            if (!includedOrders.length) buyerLines.push("Belum ada pemesan yang dipilih.", "");
+            buyerLines.push(`TOTAL KESELURUHAN: Rp ${grandTotal.toLocaleString()}`);
+
+            const sellerLines = [
+                "RINGKASAN PESANAN - SELLER",
+                `Jumlah pemesan: ${includedOrders.length}`,
+                `Total item: ${totalItemQty}`,
+                "",
+                "Rincian item:"
+            ];
+            Object.entries(sellerItems).forEach(([name, item]) => {
+                sellerLines.push(`- ${name} x${item.qty} = Rp ${item.subtotal.toLocaleString()}`);
+            });
+            if (!includedOrders.length) sellerLines.push("Belum ada pemesan yang dipilih.");
+            sellerLines.push("", `TOTAL PESANAN: ${totalItemQty} item dari ${includedOrders.length} pemesan`);
+            sellerLines.push(`TOTAL TAGIHAN: Rp ${grandTotal.toLocaleString()}`);
+
+            document.getElementById("buyerSummaryText").value = buyerLines.join("\n");
+            document.getElementById("sellerSummaryText").value = sellerLines.join("\n");
+            document.getElementById("buyerSummaryStatus").textContent = "";
+            document.getElementById("sellerSummaryStatus").textContent = "";
+            card.style.display = "block";
+        }
+
+        function setSummaryIncluded(index, included) {
+            const order = orders[index];
+            if (!order) return;
+
+            order.includeInSummary = included;
+            summarySelection[order.selectionKey] = included;
+            localStorage.setItem(SUMMARY_SELECTION_KEY, JSON.stringify(summarySelection));
+            const card = document.getElementById(`order-card-${index}`);
+            card.classList.toggle("order-card-included", included);
+            card.classList.toggle("order-card-excluded", !included);
+            renderSummary();
+        }
+
+        function toggleSummaryCard(index, event) {
+            if (event.target.closest("input, button, a, textarea, select, label")) return;
+
+            const checkbox = document.querySelector(`#order-card-${index} .summary-checkbox`);
+            if (!checkbox) return;
+
+            checkbox.checked = !checkbox.checked;
+            setSummaryIncluded(index, checkbox.checked);
+        }
+
+        async function copySummary(type) {
+            const summary = document.getElementById(`${type}SummaryText`);
+            const status = document.getElementById(`${type}SummaryStatus`);
+
+            try {
+                if (navigator.clipboard && window.isSecureContext) {
+                    await navigator.clipboard.writeText(summary.value);
+                } else {
+                    summary.focus();
+                    summary.select();
+                    if (!document.execCommand("copy")) throw new Error("Copy gagal");
+                }
+                status.textContent = " Ringkasan disalin.";
+            } catch {
+                status.textContent = " Gagal menyalin. Pilih teks ringkasan lalu salin manual.";
+            }
+        }
+
+        function sendSummaryToWhatsApp(type) {
+            const summary = document.getElementById(`${type}SummaryText`).value;
+            const url = `https://wa.me/?text=${encodeURIComponent(summary)}`;
+            window.open(url, "_blank", "noopener,noreferrer");
+            document.getElementById(`${type}SummaryStatus`).textContent = " WhatsApp dibuka dengan ringkasan siap dikirim.";
+        }
+
+        function escapeHTML(value) {
+            return String(value).replace(/[&<>"']/g, char => ({
+                "&": "&amp;",
+                "<": "&lt;",
+                ">": "&gt;",
+                '"': "&quot;",
+                "'": "&#39;"
+            })[char]);
+        }
+
+        function openSettings() {
+            document.getElementById("itemSeparators").value = parserSettings.itemSeparators;
+            document.getElementById("itemFormat").value = parserSettings.itemFormat;
+            document.getElementById("settingsOverlay").style.display = "block";
+            document.getElementById("settingsEditor").style.display = "block";
+        }
+
+        function closeSettings() {
+            document.getElementById("settingsOverlay").style.display = "none";
+            document.getElementById("settingsEditor").style.display = "none";
+        }
+
+        function saveSettings() {
+            parserSettings = {
+                itemSeparators: document.getElementById("itemSeparators").value || "+",
+                itemFormat: document.getElementById("itemFormat").value.trim() || DEFAULT_SETTINGS.itemFormat
+            };
+            localStorage.setItem(SETTINGS_KEY, JSON.stringify(parserSettings));
+            closeSettings();
+            parse();
+        }
+
+        function updateThemeButton() {
+            document.getElementById("themeButton").textContent = currentTheme === "dark" ? "Light Mode" : "Dark Mode";
+        }
+
+        function toggleTheme() {
+            currentTheme = currentTheme === "dark" ? "light" : "dark";
+            document.documentElement.dataset.theme = currentTheme;
+            localStorage.setItem(THEME_KEY, currentTheme);
+            updateThemeButton();
         }
 
         /* ================= ALIAS EDITOR ================= */
